@@ -147,6 +147,8 @@ class ServerSigner:
         )
 
     def sign(self, domain: bytes, value: object) -> str:
+        if self.certificate is not None:
+            validate_certificate_time(self.certificate, datetime.now(UTC))
         if self.private_seed is not None:
             return sign_canonical(domain, value, self.private_seed).hex()
         if (
@@ -170,6 +172,8 @@ class ServerSigner:
         return signature.hex()
 
     def check_ready(self) -> None:
+        if self.certificate is not None:
+            validate_certificate_time(self.certificate, datetime.now(UTC))
         if self.private_seed is not None:
             return
         if (

@@ -27,6 +27,8 @@ imutabilidade. Veja os perfis e o rollback em [deploy](docs/deployment-railway.m
 
 O ambiente suportado usa Nix. A partir da raiz do repositório:
 
+O verificador Rust requer Rust 1.89 ou superior; use a versão fixada pelo ambiente Nix.
+
 ```sh
 nix develop
 uv sync --all-packages --frozen

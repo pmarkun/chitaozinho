@@ -93,6 +93,30 @@ raiz. Nunca sobrescreva uma lista publicada. Staging e produção recusam inicia
 sem certificado correspondente e snapshot válido. Cada pacote preserva ambos.
 Veja o bootstrap e a policy mínima em [`infra/openbao/README.md`](../infra/openbao/README.md).
 
+### Renovar o certificado sem trocar a chave
+
+Antes de `valid_until`, emita um **novo arquivo** com `issue-operational`, usando
+a mesma raiz offline, `operational-key-id` e chave pública do Transit. Preserve o
+certificado anterior para os pacotes históricos; não altere datas de um documento
+assinado nem gere outra chave para contornar o vencimento. Cada certificado
+continua limitado a 90 dias.
+
+Valide a assinatura da raiz e as datas do novo documento e atualize
+`CHITAOZINHO_SERVER_CERTIFICATE_JSON` na API, worker e `ots-processor`. Recrie os
+processos para carregar a configuração e confirme assinatura, `/readyz`, captura
+sintética e download do complemento OpenTimestamps. Não reinicie o OpenBao para
+essa operação: sua chave e seu volume não precisam mudar.
+
+Um certificado vencido impede tanto novas assinaturas quanto readiness, inclusive
+se o processo já estava rodando quando venceu. `/healthz` continua sendo apenas
+liveness. A renovação exige acesso à raiz offline; não é automática.
+
+Se houver `SignatureDoesNotMatch` no armazenamento, compare as configurações
+efetivas do processo com as credenciais atuais do bucket, sem registrar secrets.
+Use os parâmetros S3 fornecidos pelo Railway (a região de assinatura pode ser
+`auto`, diferente da região física `iad`). Valide leitura de uma prova existente
+antes de trocar credenciais ou apagar qualquer objeto.
+
 ## TSA RFC 3161
 
 Antes da produção, escolha uma ACT usando o cadastro oficial do ITI e um ensaio

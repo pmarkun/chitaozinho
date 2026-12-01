@@ -195,6 +195,38 @@ def test_root_signs_canonical_key_revocation_history() -> None:
         )
 
 
+@pytest.mark.parametrize("backend", ["local", "transit"])
+def test_running_signer_refuses_certificate_that_expires_after_startup(backend: str) -> None:
+    now = datetime.now(UTC).replace(microsecond=0)
+    seed = bytes([72]) * 32
+    certificate = issue_operational_certificate(
+        root_seed=bytes([71]) * 32,
+        root_key_id="root-test",
+        operational_public_key=public_key_from_seed(seed),
+        operational_key_id="server-test",
+        valid_from=now - timedelta(minutes=1),
+        valid_until=now + timedelta(minutes=1),
+    )
+    signer = ServerSigner(
+        key_id="server-test",
+        private_seed=seed if backend == "local" else None,
+        public_key=public_key_from_seed(seed),
+        certificate=certificate,
+        revocation_list=None,
+    )
+    if backend == "local":
+        signer.check_ready()
+        assert signer.sign(DOMAINS["key_certificate"], {"synthetic": True})
+
+    # Both backends must fail before attempting any local or remote signature.
+    with patch("chitaozinho_api.security.datetime", wraps=datetime) as clock:
+        clock.now.return_value = now + timedelta(minutes=2)
+        with pytest.raises(ValueError, match="outside its validity"):
+            signer.check_ready()
+        with pytest.raises(ValueError, match="outside its validity"):
+            signer.sign(DOMAINS["key_certificate"], {"synthetic": True})
+
+
 def test_server_refuses_expired_long_lived_revoked_and_tampered_keys(
     tmp_path: Path,
 ) -> None:
