@@ -11,8 +11,8 @@ use chitaozinho_protocol::{
     RECEIPT_DOMAIN, base64url_decode, canonical_bytes, parse_strict_json, sha256_identifier,
     sign_canonical, verify_canonical,
 };
-use chrono::{SecondsFormat, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -35,6 +35,10 @@ const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_TOTAL_SIZE: u64 = 5 * 1024 * 1024 * 1024;
 const MAX_COMPRESSION_RATIO: u64 = 1_000;
 const MAX_METADATA_FILE_SIZE: u64 = 16 * 1024 * 1024;
+
+fn rfc3339_seconds(timestamp: Timestamp) -> String {
+    format!("{timestamp:.0}")
+}
 
 #[derive(Debug)]
 pub struct PackResult {
@@ -336,7 +340,7 @@ pub fn pack(source: &Path, output: &Path, server_seed: &[u8; 32]) -> Result<Pack
     let package_index = PackageIndex {
         schema_version: "0.1.0".to_owned(),
         session_id: manifest.session_id.clone(),
-        created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        created_at: rfc3339_seconds(Timestamp::now()),
         members,
     };
     let package_index_bytes = canonical_bytes(&package_index)?;
@@ -692,18 +696,15 @@ fn validate_trust_anchor(
                 root_key,
             )
             .context("invalid root signature on operational key certificate")?;
-            let package_time = chrono::DateTime::parse_from_rfc3339(signed_at)
+            let package_time = signed_at
+                .parse::<Timestamp>()
                 .context("package index created_at is invalid")?;
-            let valid_from = chrono::DateTime::parse_from_rfc3339(json_string(
-                &certificate.document,
-                "valid_from",
-            )?)
-            .context("certificate valid_from is invalid")?;
-            let valid_until = chrono::DateTime::parse_from_rfc3339(json_string(
-                &certificate.document,
-                "valid_until",
-            )?)
-            .context("certificate valid_until is invalid")?;
+            let valid_from = json_string(&certificate.document, "valid_from")?
+                .parse::<Timestamp>()
+                .context("certificate valid_from is invalid")?;
+            let valid_until = json_string(&certificate.document, "valid_until")?
+                .parse::<Timestamp>()
+                .context("certificate valid_until is invalid")?;
             ensure!(
                 package_time >= valid_from && package_time <= valid_until,
                 "operational key certificate was not valid when package was signed"
@@ -732,14 +733,19 @@ fn validate_trust_anchor(
                 root_key,
             )
             .context("invalid root signature on key revocation list")?;
-            let issued_at = chrono::DateTime::parse_from_rfc3339(&revocations.document.issued_at)
+            let issued_at = revocations
+                .document
+                .issued_at
+                .parse::<Timestamp>()
                 .context("key revocation list issued_at is invalid")?;
             for revoked in &revocations.document.revoked_keys {
                 ensure!(
                     !revoked.key_id.is_empty() && !revoked.reason.is_empty(),
                     "invalid revoked key record"
                 );
-                let revoked_at = chrono::DateTime::parse_from_rfc3339(&revoked.revoked_at)
+                let revoked_at = revoked
+                    .revoked_at
+                    .parse::<Timestamp>()
                     .context("revoked_at is invalid")?;
                 ensure!(
                     revoked_at <= issued_at,
@@ -1158,10 +1164,10 @@ fn verify_timestamp_response(
             .any(|line| line.trim() == format!("Policy OID: {policy}")),
         "RFC 3161 policy differs from attestation"
     );
-    let parsed_time = chrono::DateTime::parse_from_rfc3339(gen_time)
+    let parsed_time = gen_time
+        .parse::<Timestamp>()
         .context("attested RFC 3161 genTime is invalid")?
-        .with_timezone(&Utc)
-        .format("%b %e %H:%M:%S %Y GMT")
+        .strftime("%b %e %H:%M:%S %Y GMT")
         .to_string();
     ensure!(
         text.lines()
@@ -1364,7 +1370,10 @@ fn extract_safely(package_path: &Path) -> Result<TempDir> {
     let mut total_size = 0_u64;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .context("invalid ZIP member name")?
+            .into_owned();
         ensure!(names.insert(name.clone()), "duplicate ZIP member: {name}");
         ensure!(!entry.is_dir(), "directory ZIP entries are not allowed");
         ensure!(
@@ -1625,6 +1634,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn dates_preserve_rfc3339_utc_and_openssl_formatting() {
+        let time = "2026-09-02T03:04:05.987654321+03:00"
+            .parse::<Timestamp>()
+            .unwrap();
+        assert_eq!(rfc3339_seconds(time), "2026-09-02T00:04:05Z");
+        assert_eq!(
+            time.strftime("%b %e %H:%M:%S %Y GMT").to_string(),
+            "Sep  2 00:04:05 2026 GMT"
+        );
+        assert_eq!(
+            time,
+            "2026-09-02T00:04:05.987654321Z"
+                .parse::<Timestamp>()
+                .unwrap()
+        );
+        assert!("2026-09-02T00:04:05".parse::<Timestamp>().is_err());
+    }
+
+    #[test]
     fn path_validation_rejects_unsafe_names() {
         assert!(is_safe_relative_path(Path::new("capture/video.webm")));
         assert!(!is_safe_relative_path(Path::new("../secret")));
@@ -1696,7 +1724,7 @@ mod tests {
             .verifying_key()
             .to_bytes();
         create_fixture(&source, &operational_seed, &operational_key);
-        let now = Utc::now();
+        let now = Timestamp::now();
         let certificate_document = json!({
             "schema_version": "0.1.0",
             "key_id": "server-test",
@@ -1704,10 +1732,8 @@ mod tests {
             "public_key_hex": hex::encode(operational_key),
             "purpose": "server_signing",
             "issuer_key_id": "root-test",
-            "valid_from": (now - chrono::Duration::days(1))
-                .to_rfc3339_opts(SecondsFormat::Secs, true),
-            "valid_until": (now + chrono::Duration::days(90))
-                .to_rfc3339_opts(SecondsFormat::Secs, true)
+            "valid_from": rfc3339_seconds(now - jiff::SignedDuration::from_hours(24)),
+            "valid_until": rfc3339_seconds(now + jiff::SignedDuration::from_hours(90 * 24))
         });
         let certificate = json!({
             "signature_hex": hex::encode(
@@ -1730,7 +1756,7 @@ mod tests {
             "schema_version": "0.1.0",
             "issuer_key_id": "root-test",
             "sequence": 0,
-            "issued_at": now.to_rfc3339_opts(SecondsFormat::Secs, true),
+            "issued_at": rfc3339_seconds(now),
             "revoked_keys": []
         });
         let revocations = json!({
@@ -1782,11 +1808,10 @@ mod tests {
             "schema_version": "0.1.0",
             "issuer_key_id": "root-test",
             "sequence": 1,
-            "issued_at": now.to_rfc3339_opts(SecondsFormat::Secs, true),
+            "issued_at": rfc3339_seconds(now),
             "revoked_keys": [{
                 "key_id": "server-test",
-                "revoked_at": (now - chrono::Duration::hours(1))
-                    .to_rfc3339_opts(SecondsFormat::Secs, true),
+                "revoked_at": rfc3339_seconds(now - jiff::SignedDuration::from_hours(1)),
                 "reason": "compromise"
             }]
         });
@@ -2382,7 +2407,7 @@ mod tests {
         let index = PackageIndex {
             schema_version: "0.1.0".to_owned(),
             session_id: "session-test".to_owned(),
-            created_at: Utc::now().to_rfc3339(),
+            created_at: Timestamp::now().to_string(),
             members: collect_members(source, &[PACKAGE_INDEX_PATH, PACKAGE_INDEX_SIGNATURE_PATH])
                 .unwrap(),
         };
@@ -2783,7 +2808,7 @@ mod tests {
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         for index in 0..input.len() {
             let mut entry = input.by_index(index).unwrap();
-            let name = entry.name().to_owned();
+            let name = entry.name().unwrap().into_owned();
             writer.start_file(&name, options).unwrap();
             if altered_path == Some(name.as_str()) {
                 writer.write_all(b"Original bytes").unwrap();
@@ -2805,7 +2830,7 @@ mod tests {
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         for index in 0..input.len() {
             let mut entry = input.by_index(index).unwrap();
-            let name = entry.name().to_owned();
+            let name = entry.name().unwrap().into_owned();
             if omitted_path == Some(name.as_str()) {
                 continue;
             }

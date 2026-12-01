@@ -9,14 +9,14 @@ members = [
 version = "0.1.9"
 edition = "2024"
 license = "Apache-2.0"
-rust-version = "1.85"
+rust-version = "1.89"
 
 [workspace.dependencies]
 anyhow = "1.0"
 base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive"] }
-ed25519-dalek = { version = "2.2", features = ["pkcs8"] }
+ed25519-dalek = { version = "3.0", features = ["pkcs8"] }
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -25,5 +25,5 @@ sha2 = "0.10"
 tempfile = "3.20"
 thiserror = "2.0"
 walkdir = "2.5"
-zip = { version = "4.3", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 mime_guess = "2.0"
